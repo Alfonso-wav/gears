@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { STEPS, PART_INFO } from "./story.js";
 import { COMPONENTS, DRILL } from "./components.js";
@@ -26,6 +27,12 @@ function childOf(exKey, partId, meshName) {
   return (meshName && c.find((k) => SUBCOMPONENTS[k].anchor && new RegExp(SUBCOMPONENTS[k].anchor).test(meshName))) || c[0] || null;
 }
 const partsOf = (k) => SUBCOMPONENTS[k]?.parts ?? Object.keys(DRILL).filter((p) => DRILL[p] === k);
+// two kinds of child: "the same thing, bigger" (a CPU in the PC, a chip on the GPU) and a microscope view
+// of the material (a transistor in the silicon). The first kind is drawn in its parent with its own model.
+const isMicro = (k) => levelOf(k) >= 3 && !DEFS[k].same;
+const sameKids = (k) => (k === "pc" ? Object.keys(COMPONENTS)
+  : Object.keys(SUBCOMPONENTS).filter((c) => SUBCOMPONENTS[c].parent === k && !isMicro(c)));
+const meshName = (m) => m?.userData.hostName ?? m?.name;
 const NEAR = [0.01, 0.002, 0.0005, 0.0003], FAR = [20, 10, 5, 3]; // per level: pc, component, inside, microscopic
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
@@ -86,6 +93,7 @@ function setFloor(y, size) {
   floor.position.y = y;
   glow.position.y = y + 0.0001;
   glow.scale.setScalar(size);
+  floor.scale.setScalar(Math.max(1, size));
 }
 function radialTexture() {
   const c = document.createElement("canvas");
@@ -131,7 +139,7 @@ let active = null;
 
 function setupExhibit(key, gltf, steps) {
   const root = gltf.scene;
-  const ex = { key, root, steps, parts: {}, rotors: [], pickables: [], cams: [] };
+  const ex = { key, root, steps, parts: {}, rotors: [], pickables: [], cams: [], standins: new Map() };
   root.traverse((o) => {
     if (o.name.startsWith("PART_")) {
       const id = o.name.slice(5);
@@ -149,6 +157,7 @@ function setupExhibit(key, gltf, steps) {
       m.receiveShadow = true;
       m.userData.partId = p.id;
       let mat = m.material.clone();
+      mat.userData.srcId = m.material.uuid;
       if (mat.name === "glass") {
         mat = new THREE.MeshPhysicalMaterial({
           color: 0xa9c4dc, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.14,
@@ -245,8 +254,15 @@ function getExhibit(key, onProgress) {
   const url = DEFS[key]?.model ? `${BASE}models/${DEFS[key].model}.glb` // shared models (deep_*.glb)
     : key === "pc" ? `${BASE}models/pc.glb`
     : SUBCOMPONENTS[key] ? `${BASE}models/sub_${key.replaceAll("/", "_")}.glb` : `${BASE}models/comp_${key}.glb`;
-  pending[key] = new Promise((res, rej) => loader.load(url, res, onProgress, rej)).then((gltf) => {
+  pending[key] = new Promise((res, rej) => loader.load(url, res, onProgress, rej)).then(async (gltf) => {
+    loaded.add(key);
+    showLoadPct();
     const ex = setupExhibit(key, gltf, key === "pc" ? STEPS : DEFS[key].steps);
+    // every piece that opens into "the same thing, bigger" is drawn with that thing's own model,
+    // so nothing changes shape when it is opened
+    const kids = sameKids(key);
+    const kidEx = await Promise.all(kids.map((k) => getExhibit(k)));
+    kidEx.forEach((c) => installStandins(ex, c));
     if (key === "pc") {
       ex.cams = STEPS.map((_, i) => camOf(i));
       ex.floorY = -0.0145;
@@ -270,6 +286,134 @@ function getExhibit(key, onProgress) {
     return warmUp(ex).then(() => (exhibits[key] = ex));
   });
   return pending[key];
+}
+
+// ------------------------------------------------------------------ stand-ins: a child's model drawn inside its parent
+// first load: the PC needs every "same thing" model below it (its pieces are those models)
+const loaded = new Set();
+const LOAD_TOTAL = 1 + Object.keys(DEFS).filter((k) => !isMicro(k)).length;
+let pcFrac = 0;
+function showLoadPct() {
+  if (loaderEl.classList.contains("done")) return;
+  const pct = Math.round(100 * Math.min(1, (loaded.size + (loaded.has("pc") ? 0 : pcFrac)) / LOAD_TOTAL));
+  document.getElementById("loader-pct").textContent = pct + "%";
+}
+
+const shownIn = (o, root) => { for (let x = o; x && x !== root; x = x.parent) if (!x.visible) return false; return true; };
+function cloneMat(src) {
+  const c = src.clone();
+  const u = src.userData;
+  c.userData = { ...u, baseEmissive: u.baseEmissive.clone() };
+  c.opacity = u.baseOpacity;
+  c.emissive.copy(u.baseEmissive);
+  c.emissiveIntensity = u.baseIntensity;
+  return c;
+}
+// the child's visible geometry (or just its `match` parts), at rest, in the child's root frame,
+// merged per source material: a stand-in costs a handful of draw calls however detailed it is
+function standinParts(C) {
+  if (C.standin) return C.standin;
+  const match = DEFS[C.key]?.match;
+  setExplode(C, {});
+  const inv = C.root.matrixWorld.clone().invert();
+  const groups = new Map(), loose = [], rotors = [];
+  const rotorOf = (o) => { for (let x = o; x && x !== C.root; x = x.parent) if (x.userData.spin) return x; return null; };
+  for (const r of match ? match.map((id) => C.parts[id].obj) : [C.root]) r.traverse((m) => {
+    if (!m.isMesh || !shownIn(m, C.root) || m.material === C.parts[m.userData.partId]?.glass) return;
+    const rot = rotorOf(m);
+    if (rot) { if (!rotors.some((x) => x.src === rot)) rotors.push({ src: rot, rel: inv.clone().multiply(rot.matrixWorld) }); return; }
+    const rel = inv.clone().multiply(m.matrixWorld);
+    if (rel.determinant() < 0) return loose.push({ m, rel }); // mirrored: keep as is (baking would turn it inside out)
+    const g = m.geometry;
+    const sig = m.material.userData.srcId + "|" + Object.keys(g.attributes).sort().join() + "|" + !!g.index;
+    if (!groups.has(sig)) groups.set(sig, { mat: m.material, geos: [] });
+    groups.get(sig).geos.push(g.clone().applyMatrix4(rel));
+  });
+  const merged = [];
+  for (const { mat, geos } of groups.values()) {
+    const geo = geos.length > 1 ? mergeGeometries(geos, false) : geos[0];
+    if (geo) merged.push({ geo, mat });
+    else for (const g of geos) merged.push({ geo: g, mat });
+  }
+  applyT(C);
+  return (C.standin = { merged, loose, rotors });
+}
+
+// where the child sits on its parent's piece: rotation among the 24 axis-aligned ones and a uniform
+// scale fitted on the footprint (pins, legs or balls under the child may stick out below it)
+function fitStandin(host, C) {
+  const pb = boxOf([host]);
+  const match = DEFS[C.key]?.match;
+  const cb = boxOf(match ? match.map((id) => C.parts[id].obj) : [C.root]);
+  const ps = pb.getSize(new THREE.Vector3()), cs = cb.getSize(new THREE.Vector3());
+  const pc = pb.getCenter(new THREE.Vector3()), cc = cb.getCenter(new THREE.Vector3());
+  const turn = DEFS[C.key]?.turn;
+  const cands = turn ? [new THREE.Quaternion().setFromEuler(new THREE.Euler(...turn.map((t) => (t * Math.PI) / 2)))] : AXES;
+  let best = null;
+  for (const q of cands) {
+    const r = ps.clone().applyQuaternion(q);
+    const rs = [Math.abs(r.x), Math.abs(r.y), Math.abs(r.z)].map((v) => Math.max(v, 1e-6));
+    const lr = [cs.x, cs.y, cs.z].map((v, i) => Math.log(Math.max(v, 1e-6) / rs[i]));
+    const ax = [0, 1, 2].sort((a, b) => rs[b] - rs[a]);
+    const ls = (lr[ax[0]] + lr[ax[1]]) / 2;
+    const err = Math.abs(lr[ax[0]] - ls) + Math.abs(lr[ax[1]] - ls) + 0.35 * Math.abs(lr[ax[2]] - ls)
+      + 0.08 * 2 * Math.acos(Math.min(1, Math.abs(q.w)));
+    if (!best || err < best.err) best = { q, s: Math.exp(ls), err };
+  }
+  const pos = cc.clone().sub(pc.clone().multiplyScalar(best.s).applyQuaternion(best.q));
+  return new THREE.Matrix4().compose(pos, best.q, new THREE.Vector3(best.s, best.s, best.s));
+}
+
+function installStandins(ex, C) {
+  const d = DEFS[C.key];
+  const re = d.anchor && new RegExp(d.anchor);
+  const st = standinParts(C);
+  ex.root.updateMatrixWorld(true);
+  for (const id of partsOf(C.key)) {
+    const p = ex.parts[id];
+    if (!p) continue;
+    for (const host of re ? p.meshes.filter((m) => re.test(m.name)) : [p.obj]) {
+      if (ex.standins.has(host)) continue;
+      const M = fitStandin(host, C);
+      const S = new THREE.Group();
+      S.name = "STANDIN_" + C.key;
+      const mats = new Map();
+      const matOf = (src) => { if (!mats.has(src)) mats.set(src, cloneMat(src)); return mats.get(src); };
+      const add = (o, rel) => { rel.decompose(o.position, o.quaternion, o.scale); S.add(o); };
+      for (const { geo, mat } of st.merged) S.add(new THREE.Mesh(geo, matOf(mat)));
+      for (const { m, rel } of st.loose) add(new THREE.Mesh(m.geometry, matOf(m.material)), rel);
+      S.userData.rotors = [];
+      for (const { src, rel } of st.rotors) {
+        const r = src.clone(true);
+        r.traverse((m) => { if (m.isMesh) m.material = matOf(m.material); });
+        add(r, rel);
+        ex.rotors.push(r);
+        S.userData.rotors.push([r, src]);
+      }
+      // the stand-in hangs where the host hangs, so it follows the parent's explode
+      const attach = host === p.obj ? p.obj : host.parent;
+      const world = M.clone().invert().multiply(C.root.matrixWorld);
+      attach.matrixWorld.clone().invert().multiply(world).decompose(S.position, S.quaternion, S.scale);
+      host.traverse((m) => {
+        if (!m.isMesh) return;
+        m.visible = false;
+        const i = ex.pickables.indexOf(m);
+        if (i >= 0) ex.pickables.splice(i, 1);
+      });
+      attach.add(S);
+      S.traverse((m) => {
+        if (!m.isMesh) return;
+        m.castShadow = m.receiveShadow = true;
+        m.userData.partId = p.id;
+        m.userData.hostName = host.name;
+        p.meshes.push(m);
+        if (!p.mats.includes(m.material)) p.mats.push(m.material);
+        ex.pickables.push(m);
+      });
+      S.updateMatrixWorld(true);
+      ex.standins.set(host, { S, key: C.key });
+    }
+  }
 }
 
 // ------------------------------------------------------------------ captions: text on the background + leader line
@@ -428,9 +572,9 @@ function goBack() {
   if (active && active.key !== "pc") location.hash = hashOf(parentOf(active.key));
 }
 function openChild(partId, mesh, childKey) {
-  const child = active && (childKey || childOf(active.key, partId, mesh?.name));
+  const child = active && (childKey || childOf(active.key, partId, meshName(mesh)));
   if (!child || busy) return;
-  fromPart[child] = { part: partId, mesh: mesh?.name, clicked: true };
+  fromPart[child] = { part: partId, mesh: meshName(mesh), clicked: true, ray: mesh ? lastRay : null };
   location.hash = hashOf(child);
 }
 
@@ -468,7 +612,7 @@ async function show(key) {
   if (!active) {
     // first load: always start from the whole PC
     const pc = await getExhibit("pc", (ev) => {
-      if (ev.total) document.getElementById("loader-pct").textContent = Math.round((ev.loaded / ev.total) * 100) + "%";
+      if (ev.total) { pcFrac = ev.loaded / ev.total; showLoadPct(); }
     });
     enter(pc);
     jumpTo(0);
@@ -537,6 +681,42 @@ function alignment(pcEx, anchor, comp) {
   return { M, q: best.q, s: best.s, pos };
 }
 
+// a stand-in is an exact (rotated, uniformly scaled) copy of the child: the frame change is read off it
+function standinAlign(S, comp) {
+  S.updateMatrixWorld(true);
+  const M = comp.root.matrixWorld.clone().multiply(S.matrixWorld.clone().invert());
+  const pos = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+  M.decompose(pos, q, sc);
+  return { M, q, s: sc.x, pos };
+}
+// microscope: the sample is a speck inside the piece, just under the surface where the eye looks,
+// a fraction of the piece's local thickness; the camera then dives into it
+const probe = new THREE.Raycaster();
+function sampleAlign(par, anchor, comp, eye, ray) {
+  const pb = boxOf([anchor]);
+  const ps = pb.getSize(new THREE.Vector3());
+  const big = Math.max(ps.x, ps.y, ps.z), small = Math.max(Math.min(ps.x, ps.y, ps.z), big * 0.01);
+  const origin = ray ? ray.origin : eye;
+  const dir = ray ? ray.dir : pb.getCenter(new THREE.Vector3()).sub(eye).normalize();
+  probe.set(origin, dir);
+  probe.near = 0; probe.far = Infinity;
+  const hits = probe.intersectObject(anchor, true).filter((h) => shownIn(h.object, par.root));
+  let P, thick = small;
+  if (hits.length) {
+    P = hits[0].point;
+    const exit = hits.find((h) => h.distance > hits[0].distance + small * 1e-3);
+    if (exit) thick = Math.min(exit.distance - hits[0].distance, big);
+  } else P = pb.getCenter(new THREE.Vector3()).addScaledVector(dir, -small / 2);
+  const size = Math.min(0.8 * thick, 0.25 * big);
+  const center = P.clone().addScaledVector(dir, size * 0.6);
+  const cb = boxOf([comp.root]);
+  const cs = cb.getSize(new THREE.Vector3());
+  const s = Math.max(cs.x, cs.y, cs.z) / size;
+  const pos = cb.getCenter(new THREE.Vector3()).sub(center.multiplyScalar(s));
+  const M = new THREE.Matrix4().compose(pos, IDENT, new THREE.Vector3(s, s, s));
+  return { M, q: IDENT, s, pos };
+}
+
 const IDENT = new THREE.Quaternion();
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -552,8 +732,11 @@ function morphAnchor(parent, partId, childKey, meshName) {
 function shadowOf(ex) {
   return ex.key === "pc" ? 1 : THREE.MathUtils.clamp(ex.floorSize * 0.8, 0.04, 1);
 }
+const KEY_POS = key.position.clone();
 function setShadow(e) {
-  Object.assign(key.shadow.camera, { left: -e, right: e, top: e, bottom: -e });
+  const z = Math.max(1, e);
+  key.position.copy(KEY_POS).multiplyScalar(z);
+  Object.assign(key.shadow.camera, { left: -e, right: e, top: e, bottom: -e, near: 0.1 * z, far: 6 * z });
   key.shadow.camera.updateProjectionMatrix();
 }
 
@@ -588,8 +771,23 @@ function morph(parentKey, compKey, dir, opts = { last: true }) {
     if (dir > 0) for (const p of Object.values(comp.parts)) p.t = 0;
     setExplode(comp, {});
     const anchor = morphAnchor(pc, partId, compKey, fp?.mesh);
-    fromPart[compKey] = { part: partId, mesh: anchor.name };
-    const A = alignment(pc, anchor, comp);
+    // same thing, bigger: the piece already is the child's model → swap them, no cross-fade
+    const sti = pc.standins.get(anchor);
+    const micro = !sti && isMicro(compKey);
+    let A;
+    if (sti) A = standinAlign(sti.S, comp);
+    else if (micro) {
+      // the way back lands on the same speck the dive started from
+      const eye = dir > 0 ? camera.position.clone() : new THREE.Vector3(...pc.cams[backStep].cam);
+      A = dir < 0 && fp?.sample ? fp.sample : sampleAlign(pc, anchor, comp, eye, dir > 0 ? fp?.ray : null);
+    } else A = alignment(pc, anchor, comp);
+    fromPart[compKey] = { part: partId, mesh: anchor.name, sample: micro ? A : null };
+    const stParts = sti && new Set(DEFS[compKey].match ?? Object.keys(comp.parts));
+    if (sti) {
+      sti.S.visible = false;
+      // the fan keeps turning through the swap
+      if (dir > 0) for (const [r, src] of sti.S.userData.rotors) src.quaternion.copy(r.quaternion);
+    }
     applyT(comp);
     const pcT = Object.fromEntries(Object.values(pc.parts).map((p) => [p.id, p.t]));
 
@@ -627,6 +825,8 @@ function morph(parentKey, compKey, dir, opts = { last: true }) {
       for (const p of Object.values(pc.parts)) setFade(p, 0);
     }
     const qUp = new THREE.Quaternion().setFromUnitVectors(up0, up1);
+    const d0 = c0.distanceTo(t0), d1 = c1.distanceTo(t1);
+    const zoomTo = Math.abs(Math.log(d0 / d1)) > 0.3;
     const qRig = rig0.clone();
     const floorPC = { y: pc.floorY, s: pc.floorSize };
 
@@ -640,8 +840,14 @@ function morph(parentKey, compKey, dir, opts = { last: true }) {
       const x = dir > 0 ? raw : 1 - raw; // same, linear: drives the fades, so the swap takes ~0.8 s, not a snap
 
       // camera, up vector, light rig
-      const tgt = t0.clone().lerp(t1, u);
+      // what is in the middle of the screen stays put while the distance shrinks geometrically
+      const left = zoomTo ? (d0 * Math.pow(d1 / d0, u) - d1) / (d0 - d1) : 1 - u;
+      const tgt = t1.clone().lerp(t0, left);
       camera.position.copy(tgt).add(arcOffset(c0.clone().sub(t0), c1.clone().sub(t1), u));
+      const dist = camera.position.distanceTo(tgt);
+      camera.near = dist * 0.01;
+      camera.far = dist * 60;
+      camera.updateProjectionMatrix();
       camera.up.copy(up0).applyQuaternion(new THREE.Quaternion().slerp(qUp, u));
       camera.lookAt(tgt);
       setRig(qRig.clone().slerp(rig1, u));
@@ -652,7 +858,8 @@ function morph(parentKey, compKey, dir, opts = { last: true }) {
       for (const p of Object.values(pc.parts)) {
         if (p.id === partId) {
           p.t = pcT[p.id];
-          setFade(p, 1 - smooth(0.32, 0.68, x));
+          // microscope: the piece stays solid until the speck inside it fills the view, then melts away
+          setFade(p, micro ? 1 - smooth(0.45, 0.75, m) : 1 - smooth(0.32, 0.68, x));
           // opened from one mesh (one chip of eight): its siblings leave with the rest of the parent
           if (anchor !== p.obj) for (const me of p.meshes) if (me !== anchor) me.material.opacity = me.material.userData.baseOpacity * Math.min(p.fade, 1 - gone);
         } else {
@@ -668,7 +875,7 @@ function morph(parentKey, compKey, dir, opts = { last: true }) {
       for (const p of Object.values(comp.parts)) {
         p.t = compStart[p.id] * reassemble;
         p.hl *= 0.9;
-        setFade(p, smooth(0.3, 0.66, x));
+        setFade(p, stParts?.has(p.id) ? 1 : micro ? smooth(0.4, 0.7, m) : smooth(0.3, 0.66, x));
       }
       applyT(comp);
 
@@ -678,7 +885,7 @@ function morph(parentKey, compKey, dir, opts = { last: true }) {
       glow.material.opacity = GLOW_OP * fl * fl;
       if (m < 0.5) setFloor(new THREE.Vector3(0, floorPC.y, 0).applyMatrix4(A.M).y, floorPC.s * A.s);
       else setFloor(comp.floorY, comp.floorSize);
-      setShadow(sh0 + (sh1 - sh0) * m);
+      setShadow(sh0 * Math.pow(sh1 / sh0, m));
 
       if (raw < 1) return;
       morphing = null;
@@ -694,6 +901,10 @@ function morph(parentKey, compKey, dir, opts = { last: true }) {
       for (const p of Object.values(pc.parts)) { p.t = pcT[p.id]; setFade(p, 1); }
       applyT(pc);
       for (const p of Object.values(comp.parts)) setFade(p, 1);
+      if (sti) {
+        sti.S.visible = true;
+        if (dir < 0) for (const [r, src] of sti.S.userData.rotors) r.quaternion.copy(src.quaternion);
+      }
       if (dir > 0) {
         pc.root.visible = false;
         enter(comp);
@@ -735,6 +946,7 @@ const tooltip = document.getElementById("tooltip");
 let hovered = null;
 let hoveredMesh = null;
 let hoverArmed = true; // false after a morph until the pointer moves
+let lastRay = null;
 let hoverKey = "";
 addEventListener("pointermove", (e) => {
   hoverArmed = true;
@@ -755,12 +967,13 @@ function pick() {
   const solid = hits.filter((h) => h.object.userData.partId !== "glass");
   const hit = solid[0] || (active.parts.glass?.obj.visible ? hits[0] : null);
   hoveredMesh = hit ? hit.object : null;
+  if (hit) lastRay = { origin: raycaster.ray.origin.clone(), dir: raycaster.ray.direction.clone() };
   return hit ? hit.object.userData.partId : null;
 }
 
 function tooltipHtml(id) {
   const p = active.parts[id];
-  const child = childOf(active.key, id, hoveredMesh?.name);
+  const child = childOf(active.key, id, meshName(hoveredMesh));
   if (active.key === "pc") {
     const info = PART_INFO[id] || {};
     const drill = child ? `<em>Clic para desmontarlo</em>` : "";
@@ -772,7 +985,7 @@ function tooltipHtml(id) {
 }
 // in a component: first click explains the part (its step), the next one opens its inside
 function clickAction(id) {
-  if (!childOf(active.key, id, hoveredMesh?.name)) return "step";
+  if (!childOf(active.key, id, meshName(hoveredMesh))) return "step";
   if (active.key === "pc") return "drill";
   const i = active.steps.findIndex((s) => s.focus?.includes(id));
   return i < 0 || active.steps[step].focus?.includes(id) ? "drill" : "step";
@@ -950,9 +1163,9 @@ renderer.setAnimationLoop(() => {
 
   // hover
   const hid = drag && dragged ? null : pick();
-  if (hid !== hovered || (hid && hoverKey !== hid + ":" + step + ":" + hoveredMesh?.name)) {
+  if (hid !== hovered || (hid && hoverKey !== hid + ":" + step + ":" + meshName(hoveredMesh))) {
     hovered = hid;
-    hoverKey = hid + ":" + step + ":" + hoveredMesh?.name;
+    hoverKey = hid + ":" + step + ":" + meshName(hoveredMesh);
     if (hid) {
       tooltip.innerHTML = tooltipHtml(hid);
       tooltip.classList.add("show");
@@ -1010,7 +1223,7 @@ if (import.meta.env.DEV) {
         cam: camera.position.toArray().map((v) => +v.toFixed(4)), target: camTarget.toArray().map((v) => +v.toFixed(4)),
         near: camera.near, far: camera.far };
     },
-    goStep, exhibits, DEFS,
+    goStep, exhibits, DEFS, getExhibit, alignment, morphAnchor, partsOf, boxOf, THREE, renderer, scene, camera, SUBCOMPONENTS, COMPONENTS, DRILL,
     // slow motion for frame-by-frame filming in a software-rendered browser: app time runs f times slower
     slow(f) {
       const real = (window.__realNow ||= performance.now.bind(performance));

@@ -7,7 +7,7 @@ const micro = { kicker: "al microscopio" };
 
 export const DEEP = {
   "cpu/dies/core": tale({
-    ...micro, parent: "cpu/dies", parentName: "Chiplet", name: "Núcleo", parts: ["cores"], anchor: "^core\\d\\d$",
+    ...micro, same: true, parent: "cpu/dies", parentName: "Chiplet", name: "Núcleo", parts: ["cores"], anchor: "^core\\d\\d$",
     view: [0.5, 0.9, 0.75],
     intro: ["Un núcleo", "Uno de los ocho núcleos del chiplet: unos 2,5 × 2,7 mm. Cada bloque hace un trabajo distinto del recorrido de una instrucción.", "~500 millones de transistores · ×10"],
     order: ["frontend", "rename", "alus", "fpu", "loadstore", "l1", "l2"],
