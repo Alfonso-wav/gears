@@ -1,0 +1,22 @@
+{
+  "name": "gears",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "vite build",
+    "preview": "vite preview",
+    "model": "\"C:/Program Files/Blender Foundation/Blender 5.3/blender.exe\" -b --factory-startup --python ../blender/build_pc.py",
+    "cams:setup": "\"C:/Program Files/Blender Foundation/Blender 5.3/blender.exe\" -b ../blender/gears_pc.blend --python ../blender/cameras_setup.py",
+    "cams:export": "\"C:/Program Files/Blender Foundation/Blender 5.3/blender.exe\" -b ../blender/gears_pc.blend --python ../blender/cameras_export.py",
+    "components": "\"C:/Program Files/Blender Foundation/Blender 5.3/blender.exe\" -b --factory-startup --python ../blender/build_components.py",
+    "subcomponents": "\"C:/Program Files/Blender Foundation/Blender 5.3/blender.exe\" -b --factory-startup --python ../blender/build_subcomponents.py"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "vite": "^6.4.6"
+  }
+}

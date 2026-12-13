@@ -1,0 +1,180 @@
+:root {
+  --bg: #f5f7fa;
+  --bg-2: #ffffff;
+  --ink: #0f1c2e;
+  --ink-2: #3c4a5d;
+  --muted: #7b8796;
+  --accent: #2f6bff;
+  --accent-soft: rgba(47, 107, 255, 0.12);
+  --line: rgba(15, 28, 46, 0.12);
+  color-scheme: light;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+body {
+  background:
+    radial-gradient(110% 80% at 68% 42%, #ffffff 0%, #f3f6fa 55%, #e8edf4 100%) fixed,
+    var(--bg);
+  color: var(--ink);
+  font-family: "Space Grotesk", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+/* faint technical grid, like drafting paper */
+body::before {
+  content: ""; position: fixed; inset: 0; pointer-events: none;
+  background-image:
+    linear-gradient(rgba(47, 107, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(47, 107, 255, 0.045) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(80% 70% at 65% 45%, #000 30%, transparent 100%);
+}
+#scene { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; z-index: 1; }
+
+#loader {
+  position: fixed; inset: 0; z-index: 20; display: grid; place-content: center; gap: 12px;
+  background: var(--bg); text-align: center; transition: opacity .6s ease;
+}
+#loader.done { opacity: 0; pointer-events: none; }
+.brand { font-weight: 700; letter-spacing: .35em; font-size: 28px; }
+#loader-pct { font-family: "JetBrains Mono", monospace; color: var(--accent); font-size: 13px; }
+
+/* ---------- captions: text painted on the background ---------- */
+#story { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+.step {
+  position: absolute; left: clamp(20px, 6vw, 96px); top: 50%;
+  width: min(400px, 38vw);
+  transform: translateY(-50%);
+}
+.step .card { opacity: 0; transform: translateY(14px); transition: opacity .35s ease, transform .35s ease; }
+.step.show .card { opacity: 1; transform: none; transition: opacity .6s ease .32s, transform .6s ease .32s; }
+.step.show a, .step.show button { pointer-events: auto; }
+.kicker {
+  font-family: "JetBrains Mono", monospace; font-size: 11px; letter-spacing: .16em;
+  text-transform: uppercase; color: var(--accent); margin-bottom: 12px;
+}
+.card h2 { font-size: clamp(28px, 3vw, 38px); line-height: 1.05; margin-bottom: 14px; font-weight: 700; letter-spacing: -.01em; }
+.card p { color: var(--ink-2); line-height: 1.65; font-size: 15.5px; }
+.card .spec {
+  margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line);
+  font-family: "JetBrains Mono", monospace; font-size: 11.5px; color: var(--muted); line-height: 1.7;
+}
+.card .link {
+  all: unset; cursor: pointer; color: var(--accent); font-family: inherit;
+}
+.card .link:hover { text-decoration: underline; }
+
+.hero { width: min(600px, 52vw); }
+.hero h1 { font-size: clamp(56px, 11vw, 140px); letter-spacing: .12em; line-height: .9; font-weight: 700; }
+.hero h1 span { color: var(--accent); }
+.hero p { font-size: 18px; margin-top: 18px; max-width: 420px; }
+.scroll-hint {
+  margin-top: 36px; font-family: "JetBrains Mono", monospace; font-size: 12px; color: var(--muted);
+  display: inline-flex; gap: 10px; align-items: center;
+}
+.scroll-hint::before { content: ""; width: 1px; height: 28px; background: var(--accent); animation: hint 1.6s ease-in-out infinite; }
+@keyframes hint { 0%,100% { transform: scaleY(.3); transform-origin: top; } 50% { transform: scaleY(1); } }
+
+/* soft veil that keeps the text legible when the model reaches the left side */
+#story::before {
+  content: ""; position: absolute; inset: 0; opacity: 0; transition: opacity .6s ease;
+  background: linear-gradient(90deg, rgba(245, 247, 250, .94) 0%, rgba(245, 247, 250, .86) 28%, rgba(245, 247, 250, 0) 46%);
+}
+body.captioned:not(.morphing) #story::before { opacity: 1; }
+
+/* leader line from the component to its text */
+#leader {
+  position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 4; pointer-events: none;
+  opacity: 0; transition: opacity .25s ease;
+}
+#leader.on { opacity: 1; }
+#leader line { stroke: var(--accent); stroke-width: 1.25; }
+#leader .dot { fill: #fff; stroke: var(--accent); stroke-width: 2; }
+#leader .end { fill: var(--accent); transition: opacity .2s; }
+
+/* ---------- step rail ---------- */
+#rail {
+  position: fixed; right: clamp(12px, 2.5vw, 32px); top: 50%; transform: translateY(-50%);
+  z-index: 5; display: flex; flex-direction: column; gap: 10px;
+}
+#rail button {
+  all: unset; cursor: pointer; display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+  font-family: "JetBrains Mono", monospace; font-size: 11px; color: var(--muted);
+}
+#rail button span { opacity: 0; transform: translateX(6px); transition: .25s; white-space: nowrap; }
+#rail button:hover span, #rail button.active span { opacity: 1; transform: none; }
+#rail button i { width: 7px; height: 7px; border-radius: 50%; border: 1px solid #a9b3c1; transition: .25s; }
+#rail button.active { color: var(--ink); }
+#rail button.active i { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+body.morphing #rail { opacity: 0; transition: opacity .3s; }
+#rail { transition: opacity .5s .3s; }
+
+#tooltip {
+  position: fixed; z-index: 10; pointer-events: none; opacity: 0; transition: opacity .15s;
+  padding: 8px 12px; border-radius: 8px; background: rgba(255, 255, 255, .94); border: 1px solid var(--line);
+  box-shadow: 0 6px 24px rgba(15, 28, 46, .08);
+  font-size: 13px; transform: translate(14px, 14px); max-width: 260px;
+}
+#tooltip b { display: block; color: var(--ink); font-weight: 600; }
+#tooltip small { color: var(--muted); font-size: 12px; line-height: 1.4; display: block; margin-top: 2px; }
+#tooltip em {
+  display: block; margin-top: 6px; font-style: normal; font-family: "JetBrains Mono", monospace;
+  font-size: 11px; color: var(--accent);
+}
+#tooltip.show { opacity: 1; }
+
+/* ---------- component drill-down ---------- */
+#busy {
+  position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 15;
+  font-family: "JetBrains Mono", monospace; font-size: 12px; color: var(--accent);
+  opacity: 0; transition: opacity .2s; pointer-events: none;
+}
+#busy.on { opacity: 1; }
+/* breadcrumb: Ordenador › Procesador › Chiplet › Transistor (every ancestor is a link) */
+#crumbs {
+  position: fixed; top: 20px; left: clamp(20px, 6vw, 96px); z-index: 6;
+  font-family: "JetBrains Mono", monospace; font-size: 12px; color: var(--ink-2);
+  padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255, 255, 255, .7);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 40px); white-space: nowrap; overflow: hidden;
+  opacity: 0; pointer-events: none; transform: translateY(-6px); transition: .3s ease;
+}
+body.component:not(.morphing) #crumbs { opacity: 1; pointer-events: auto; transform: none; }
+#crumbs a { color: var(--ink-2); text-decoration: none; }
+#crumbs a:hover { color: var(--accent); }
+#crumbs span { color: var(--ink); font-weight: 500; }
+#crumbs i { font-style: normal; color: var(--muted); }
+#crumbs .up { padding-right: 10px; margin-right: 2px; border-right: 1px solid var(--line); color: var(--accent); }
+#crumbs span { overflow: hidden; text-overflow: ellipsis; }
+/* the breadcrumb already says where "back" goes */
+.back-inline { display: none !important; }
+.back-inline {
+  all: unset; cursor: pointer; font-family: "JetBrains Mono", monospace; font-size: 12px;
+  color: var(--muted); margin-bottom: 18px; display: inline-block;
+}
+.back-inline:hover { color: var(--accent); }
+/* way into the next level (component › its inside) */
+.drills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 20px; }
+.drills > span { width: 100%; font-family: "JetBrains Mono", monospace; font-size: 11px; letter-spacing: .16em;
+  text-transform: uppercase; color: var(--muted); }
+.drill {
+  all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+  font-family: "JetBrains Mono", monospace; font-size: 12px; color: var(--accent);
+  padding: 8px 14px; border: 1px solid rgba(47, 107, 255, .35); border-radius: 999px; background: rgba(255, 255, 255, .6);
+  transition: background .2s, border-color .2s;
+}
+.drill:hover { background: var(--accent-soft); border-color: var(--accent); }
+
+@media (max-width: 720px) {
+  .step, .hero { left: 20px; right: 20px; width: auto; top: auto; bottom: 7vh; transform: none; }
+  .card p { font-size: 14.5px; }
+  .card h2 { font-size: 26px; }
+  #story::before {
+    top: auto; height: 52vh;
+    background: linear-gradient(to top, rgba(245, 247, 250, .96) 45%, rgba(245, 247, 250, 0));
+  }
+  #rail button span { display: none; }
+  /* the model sits behind the text on phones: keep the veil on, the hero included */
+  body:not(.morphing) #story::before { opacity: 1; }
+  #crumbs { left: 20px; top: 14px; }
+  #crumbs .far, #crumbs i.far { display: none; }
+}
