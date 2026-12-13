@@ -236,3 +236,7 @@ import { DEEP } from "./deep.js";
 Object.assign(SUBCOMPONENTS, DEEP);
 import { DEEP2 } from "./deep2.js";
 Object.assign(SUBCOMPONENTS, DEEP2);
+
+// one level further: circuit boards and the circuits inside the chips (gate → transistor → crystal)
+import { DEEP3 } from "./deep3.js";
+Object.assign(SUBCOMPONENTS, DEEP3);

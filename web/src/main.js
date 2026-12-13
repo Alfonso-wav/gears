@@ -29,11 +29,12 @@ function childOf(exKey, partId, meshName) {
 const partsOf = (k) => SUBCOMPONENTS[k]?.parts ?? Object.keys(DRILL).filter((p) => DRILL[p] === k);
 // two kinds of child: "the same thing, bigger" (a CPU in the PC, a chip on the GPU) and a microscope view
 // of the material (a transistor in the silicon). The first kind is drawn in its parent with its own model.
-const isMicro = (k) => levelOf(k) >= 3 && !DEFS[k].same;
+const isMicro = (k) => (levelOf(k) >= 3 || !!DEFS[k].micro) && !DEFS[k].same;
 const sameKids = (k) => (k === "pc" ? Object.keys(COMPONENTS)
   : Object.keys(SUBCOMPONENTS).filter((c) => SUBCOMPONENTS[c].parent === k && !isMicro(c)));
 const meshName = (m) => m?.userData.hostName ?? m?.name;
-const NEAR = [0.01, 0.002, 0.0005, 0.0003], FAR = [20, 10, 5, 3]; // per level: pc, component, inside, microscopic
+const NEAR = [0.01, 0.002, 0.0005, 0.0003], FAR = [20, 10, 5, 3]; // per level: pc, component, inside, microscopic (and deeper)
+const lvl = (k) => Math.min(levelOf(k), NEAR.length - 1);
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2); // easeInOutCubic
@@ -597,8 +598,8 @@ function enter(ex) {
   document.body.classList.toggle("component", ex.key !== "pc");
   document.title = ["GEARS", ...chainOf(ex.key).slice(1).map(nameOf)].join(" · ");
   if (ex.key !== "pc") renderCrumbs(ex.key);
-  camera.near = NEAR[levelOf(ex.key)];
-  camera.far = FAR[levelOf(ex.key)];
+  camera.near = NEAR[lvl(ex.key)];
+  camera.far = FAR[lvl(ex.key)];
   camera.updateProjectionMatrix();
   setShadow(shadowOf(ex));
   setFloor(ex.floorY, ex.floorSize);
@@ -798,7 +799,7 @@ function morph(parentKey, compKey, dir, opts = { last: true }) {
     pc.root.updateMatrixWorld(true);
     pc.root.visible = comp.root.visible = true;
     air.visible = false;
-    const lv = [levelOf(parentKey), levelOf(compKey)];
+    const lv = [lvl(parentKey), lvl(compKey)];
     camera.near = Math.min(NEAR[lv[0]] * A.s, NEAR[lv[1]]);
     camera.far = Math.max(FAR[lv[0]] * A.s, FAR[lv[1]]);
     camera.updateProjectionMatrix();

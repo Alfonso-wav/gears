@@ -316,10 +316,11 @@ def build_cooler_heatpipe():
 from sub_builders import NEW_BUILDERS  # noqa: E402
 from deep_builders import DEEP_BUILDERS  # noqa: E402  (fourth level)
 from deep_builders2 import DEEP2_BUILDERS  # noqa: E402  (fourth level, shared deep_<name>.glb)
+from deep_builders3 import DEEP3_BUILDERS  # noqa: E402  (circuit boards, logic gates, the crystal)
 
 BUILDERS = dict(cpu_substrate=build_cpu_substrate, cpu_dies=build_cpu_dies, ram_chip=build_ram_chip,
                 ssd_nand=build_ssd_nand, psu_transformer=build_psu_transformer,
-                cooler_heatpipe=build_cooler_heatpipe, **NEW_BUILDERS, **DEEP_BUILDERS, **DEEP2_BUILDERS)
+                cooler_heatpipe=build_cooler_heatpipe, **NEW_BUILDERS, **DEEP_BUILDERS, **DEEP2_BUILDERS, **DEEP3_BUILDERS)
 
 if __name__ == "__main__":
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []

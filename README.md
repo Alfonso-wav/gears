@@ -1,13 +1,14 @@
 # GEARS
 
-**Cómo funciona un ordenador, pieza a pieza.** Una vista explosionada interactiva en 3D: gira la rueda (o desliza) para desmontar el PC paso a paso y haz clic en cualquier pieza para entrar en ella, hasta cuatro niveles de profundidad:
+**Cómo funciona un ordenador, pieza a pieza.** Una vista explosionada interactiva en 3D: gira la rueda (o desliza) para desmontar el PC paso a paso y haz clic en cualquier pieza para entrar en ella, hasta siete niveles de profundidad:
 
-> Ordenador › Procesador › Chiplet › Transistor
+> Ordenador › Procesador › Chiplet › Núcleo › Puerta lógica › Transistor › Cristal de silicio
 
 - **Nivel 1:** el ordenador completo.
 - **Nivel 2:** 8 componentes (CPU, disipador, RAM, gráfica, SSD, fuente, placa base, ventilador).
 - **Nivel 3:** 36 piezas internas (sustrato, chip DRAM, bobinas, condensadores, ranuras…).
 - **Nivel 4:** 64 vistas al microscopio (transistor GAA, celdas DRAM y SRAM, cadena NAND 3D, bumps, dominios magnéticos…).
+- **Circuitos y chips:** cada placa de circuito (placa base, gráfica, RAM, SSD, fuente) se abre capa a capa, con sus vías, condensadores y chapado; y dentro de los bloques del núcleo y de la GPU, una puerta lógica NAND → sus transistores → el cristal de silicio dopado.
 
 Todos los modelos son originales, generados por código en Blender.
 
@@ -31,7 +32,7 @@ Regenerar los modelos (Blender 5.x, ruta configurada en `web/package.json`):
 ```bash
 npm run model           # el PC
 npm run components      # nivel 2
-npm run subcomponents   # niveles 3 y 4
+npm run subcomponents   # niveles 3 en adelante
 ```
 
 ## Publicación
